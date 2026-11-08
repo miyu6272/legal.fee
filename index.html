@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>報酬金計算</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=Shippori+Mincho+B1:wght@500;700&display=swap">
+<style>
+/* レイアウト: 人損・物損の2枚の「計算書」。広い画面では左右、せまい画面では上下。
+   各計算書は上に入力、下に筆算のような縦の計算。最後の税込み額だけを大きく、二重線で示す */
+:root {
+  --bg: #e8ecf1;
+  --paper: #ffffff;
+  --ink: #1b2433;
+  --ink-soft: #5d6878;
+  --rule: #d3d9e2;
+  --accent: #2b4c7e;
+  --on-accent: #ffffff;
+  --font-body: "BIZ UDPGothic", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  --font-num: "Shippori Mincho B1", "Hiragino Mincho ProN", "Yu Mincho", serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161d; --paper: #1a2029; --ink: #e4e8ee; --ink-soft: #929cab;
+    --rule: #2e3643; --accent: #9db8e0; --on-accent: #12161d;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161d; --paper: #1a2029; --ink: #e4e8ee; --ink-soft: #929cab;
+  --rule: #2e3643; --accent: #9db8e0; --on-accent: #12161d;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+}
+main { max-width: 1100px; margin: 0 auto; padding: 48px 16px 64px; }
+
+header { margin-bottom: 24px; }
+h1 {
+  font-family: var(--font-num);
+  font-weight: 700;
+  font-size: 1.75rem;
+  line-height: 1.3;
+  letter-spacing: .04em;
+  margin: 0 0 6px;
+}
+header p { margin: 0; color: var(--ink-soft); font-size: .9375rem; }
+
+.sheets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.sheet {
+  background: var(--paper);
+  border-radius: 6px;
+  border-top: 4px solid var(--accent);
+  padding: 24px 28px;
+  box-shadow: 0 1px 2px rgba(27, 36, 51, .06), 0 8px 24px rgba(27, 36, 51, .06);
+}
+.sheet h2 {
+  font-family: var(--font-num);
+  font-weight: 700;
+  font-size: 1.375rem;
+  line-height: 1.3;
+  margin: 0;
+}
+.rule-text { margin: 4px 0 20px; font-size: .8125rem; color: var(--ink-soft); }
+
+/* 入力欄 */
+.field label { display: block; font-weight: 700; font-size: .9375rem; margin-bottom: 6px; }
+.input-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  border-bottom: 2px solid var(--ink);
+  padding: 4px 2px 6px;
+}
+.input-wrap:focus-within { border-bottom-color: var(--accent); }
+.input-wrap input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-num);
+  font-weight: 700;
+  font-size: 2rem;
+  line-height: 1.2;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  padding: 0;
+}
+.input-wrap input:focus { outline: none; }
+.input-wrap input::placeholder { color: var(--rule); }
+.unit { font-size: 1rem; color: var(--ink-soft); }
+
+/* 筆算 */
+.calc { margin: 28px 0 0; padding: 0; list-style: none; }
+.line {
+  display: grid;
+  grid-template-columns: 1.5em 1fr auto;
+  align-items: baseline;
+  column-gap: 8px;
+  padding: 7px 0;
+}
+.op { font-family: var(--font-num); color: var(--accent); font-size: 1.125rem; text-align: center; }
+.name { font-size: .9375rem; }
+.num {
+  font-family: var(--font-num);
+  font-weight: 500;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.yen { font-family: var(--font-body); font-size: .8125rem; color: var(--ink-soft); margin-left: 4px; }
+.factor .num { color: var(--ink-soft); font-size: 1.0625rem; }
+.subtotal { border-top: 1px solid var(--ink); margin-top: 4px; padding-top: 10px; }
+.subtotal .name { font-weight: 700; }
+
+/* 控除しないとき（人損で120万円以下）は控除の行を薄くして0円にする */
+.deduct.off .name, .deduct.off .num { color: var(--ink-soft); }
+.deduct.off .num { text-decoration: line-through; }
+
+/* 合計（税込み） */
+.total {
+  margin-top: 6px;
+  padding: 16px 0 0;
+  border-top: 4px double var(--accent);
+}
+.total .name { font-weight: 700; font-size: 1rem; }
+.total .num { font-weight: 700; font-size: 2.25rem; line-height: 1.2; color: var(--accent); }
+.total .yen { font-size: 1rem; color: var(--accent); }
+
+.empty .num, .empty .total .num, .empty .total .yen { color: var(--rule); }
+
+/* コピー */
+.actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 20px; }
+.copied { font-size: .8125rem; color: var(--ink-soft); }
+button {
+  font: inherit;
+  font-weight: 700;
+  font-size: .875rem;
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 0;
+  border-radius: 999px;
+  padding: 9px 20px;
+  cursor: pointer;
+}
+button:hover { filter: brightness(1.1); }
+button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+button:disabled { opacity: .35; cursor: not-allowed; filter: none; }
+
+/* 追加着手金（人損のみ）。報酬金とは別の請求なので、点線で区切った別ブロックにする */
+.extra { margin-top: 24px; padding-top: 20px; border-top: 1px dashed var(--rule); }
+.extra-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.extra h3 { font-family: var(--font-num); font-weight: 700; font-size: 1.125rem; margin: 0; }
+.tentative {
+  font-size: .75rem;
+  color: var(--ink-soft);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 1px 10px;
+}
+.extra .rule-text { margin: 4px 0 8px; }
+.extra-result .name { font-weight: 700; }
+.extra-result .num { font-weight: 700; font-size: 1.5rem; color: var(--accent); }
+.extra-result .yen { color: var(--accent); }
+.extra.na .extra-result .name, .extra.na .extra-result .num, .extra.na .extra-result .yen { color: var(--ink-soft); font-weight: 500; }
+.extra.empty .extra-result .num, .extra.empty .extra-result .yen { color: var(--rule); }
+
+.note { margin: 20px 4px 0; font-size: .8125rem; color: var(--ink-soft); }
+
+@media (max-width: 420px) {
+  main { padding-top: 32px; }
+  .sheet { padding: 22px 18px 20px; }
+  .input-wrap input { font-size: 1.625rem; }
+  .total .num { font-size: 1.75rem; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>交通事故 報酬金計算</h1>
+    <p>経済的利益の金額を入れると、報酬金を計算します。</p>
+  </header>
+
+  <div class="sheets">
+    <!-- 人損事故 -->
+    <section class="sheet" data-kind="injury" aria-labelledby="injury-title">
+      <h2 id="injury-title">人損事故</h2>
+      <p class="rule-text">120万円を超える場合のみ、120万円を控除します</p>
+
+      <div class="field">
+        <label for="injury-amount">経済的利益の金額</label>
+        <div class="input-wrap">
+          <input id="injury-amount" class="amount" type="text" inputmode="numeric" placeholder="0" autocomplete="off">
+          <span class="unit">円</span>
+        </div>
+      </div>
+
+      <ol class="calc empty" aria-live="polite">
+        <li class="line">
+          <span class="op" aria-hidden="true"></span>
+          <span class="name">経済的利益</span>
+          <span class="num" data-v="amount">0<span class="yen">円</span></span>
+        </li>
+        <li class="line factor deduct">
+          <span class="op" aria-label="引く">−</span>
+          <span class="name" data-v="deductName">控除額</span>
+          <span class="num">1,200,000<span class="yen">円</span></span>
+        </li>
+        <li class="line subtotal">
+          <span class="op" aria-hidden="true"></span>
+          <span class="name">計算の対象になる額</span>
+          <span class="num" data-v="base">0<span class="yen">円</span></span>
+        </li>
+        <li class="line factor">
+          <span class="op" aria-label="かける">×</span>
+          <span class="name">報酬の割合</span>
+          <span class="num">16%</span>
+        </li>
+        <li class="line subtotal">
+          <span class="op" aria-hidden="true"></span>
+          <span class="name">報酬金（税抜き）</span>
+          <span class="num" data-v="fee">0<span class="yen">円</span></span>
+        </li>
+        <li class="line factor">
+          <span class="op" aria-label="かける">×</span>
+          <span class="name">消費税10%を加える</span>
+          <span class="num">1.1</span>
+        </li>
+        <li class="line total">
+          <span class="op" aria-hidden="true"></span>
+          <span class="name">報酬金（税込み）</span>
+          <span class="num" data-v="tax">0<span class="yen">円</span></span>
+        </li>
+      </ol>
+
+      <div class="actions">
+        <span class="copied" role="status"></span>
+        <button type="button" class="copy" disabled>税込み金額をコピー</button>
+      </div>
+
+      <!-- 追加着手金（仮のルール：125万円以上のとき、(経済的利益 − 120万円) × 8.8%） -->
+      <div class="extra empty" aria-live="polite">
+        <div class="extra-head">
+          <h3>追加着手金</h3>
+          <span class="tentative">仮のルール（確認中）</span>
+        </div>
+        <p class="rule-text">経済的利益が125万円以上の場合：（経済的利益 − 120万円）× 8.8%</p>
+        <div class="line extra-result">
+          <span class="op" aria-hidden="true"></span>
+          <span class="name" data-v="extraName">追加着手金</span>
+          <span class="num" data-v="extra">0<span class="yen">円</span></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 物損事故 -->
+    <section class="sheet" data-kind="property" aria-labelledby="property-title">
+      <h2 id="property-title">物損事故</h2>
+      <p class="rule-text">控除はありません。金額にそのまま16%をかけます</p>
+
+      <div class="field">
+        <label for="property-amount">経済的利益の金額</label>
+        <div class="input-wrap">
+          <input id="property-amount" class="amount" type="text" inputmode="numeric" placeholder="0" autocomplete="off">
+          <span class="unit">円</span>
+        </div>
+      </div>
+
+      <ol class="calc empty" aria-live="polite">
+        <li class="line">
+          <span class="op" aria-hidden="true"></span>
+          <span class="name">経済的利益</span>
+          <span class="num" data-v="amount">0<span class="yen">円</span></span>
+        </li>
+        <li class="line factor">
+          <span class="op" aria-label="かける">×</span>
+          <span class="name">報酬の割合</span>
+          <span class="num">16%</span>
+        </li>
+        <li class="line subtotal">
+          <span class="op" aria-hidden="true"></span>
+          <span class="name">報酬金（税抜き）</span>
+          <span class="num" data-v="fee">0<span class="yen">円</span></span>
+        </li>
+        <li class="line factor">
+          <span class="op" aria-label="かける">×</span>
+          <span class="name">消費税10%を加える</span>
+          <span class="num">1.1</span>
+        </li>
+        <li class="line total">
+          <span class="op" aria-hidden="true"></span>
+          <span class="name">報酬金（税込み）</span>
+          <span class="num" data-v="tax">0<span class="yen">円</span></span>
+        </li>
+      </ol>
+
+      <div class="actions">
+        <span class="copied" role="status"></span>
+        <button type="button" class="copy" disabled>税込み金額をコピー</button>
+      </div>
+    </section>
+  </div>
+
+  <p class="note">1円未満は切り捨てです。全角・カンマ付きの数字でも入力できます。</p>
+</main>
+
+<script>
+const DEDUCTION = 1200000; // 人損事故の控除額（120万円）
+const fmt = n => n.toLocaleString('ja-JP');
+
+// 計算のルール
+function calculate(kind, amount) {
+  // 人損：120万円を超えるときだけ120万円を引く ／ 物損：引かない
+  const deducted = kind === 'injury' && amount > DEDUCTION;
+  const base = deducted ? amount - DEDUCTION : amount;
+  const fee = Math.floor(base * 16 / 100);   // ×16%（税抜き）
+  const tax = Math.floor(fee * 110 / 100);   // ×1.1（税込み）
+  return { deducted, base, fee, tax };
+}
+
+// 追加着手金（人損のみ・仮のルール）：125万円以上のとき、(経済的利益 − 120万円) × 8.8%
+const EXTRA_THRESHOLD = 1250000;
+function extraRetainer(amount) {
+  if (amount < EXTRA_THRESHOLD) return null; // 対象外
+  return Math.floor((amount - DEDUCTION) * 88 / 1000);
+}
+
+document.querySelectorAll('.sheet').forEach(sheet => {
+  const kind = sheet.dataset.kind;
+  const input = sheet.querySelector('.amount');
+  const calc = sheet.querySelector('.calc');
+  const copyBtn = sheet.querySelector('.copy');
+  const copied = sheet.querySelector('.copied');
+  const deductRow = sheet.querySelector('.deduct');
+  let taxIncluded = 0;
+
+  const show = (key, n) => {
+    const el = sheet.querySelector(`[data-v="${key}"]`);
+    if (el) el.innerHTML = fmt(n) + '<span class="yen">円</span>';
+  };
+
+  input.addEventListener('input', () => {
+    // 全角数字を半角にして、数字以外（カンマなど）を取り除く
+    const digits = input.value
+      .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+      .replace(/[^0-9]/g, '');
+    const amount = digits === '' ? 0 : Number(digits);
+    input.value = digits === '' ? '' : fmt(amount); // 3桁ごとにカンマ
+
+    const r = calculate(kind, amount);
+    taxIncluded = r.tax;
+    show('amount', amount);
+    show('base', r.base);
+    show('fee', r.fee);
+    show('tax', r.tax);
+
+    if (deductRow) {
+      // 120万円以下は控除しないことを、取り消し線で示す
+      const off = digits !== '' && !r.deducted;
+      deductRow.classList.toggle('off', off);
+      sheet.querySelector('[data-v="deductName"]').textContent =
+        off ? '控除額（120万円以下のため控除なし）' : '控除額';
+    }
+
+    const extraBox = sheet.querySelector('.extra');
+    if (extraBox) {
+      const extra = extraRetainer(amount);
+      const na = digits !== '' && extra === null;
+      show('extra', extra ?? 0);
+      sheet.querySelector('[data-v="extraName"]').textContent =
+        na ? '追加着手金（125万円未満のため対象外）' : '追加着手金';
+      extraBox.classList.toggle('na', na);
+      extraBox.classList.toggle('empty', digits === '');
+    }
+
+    calc.classList.toggle('empty', digits === '');
+    copyBtn.disabled = digits === '';
+    copied.textContent = '';
+  });
+
+  copyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(fmt(taxIncluded) + '円');
+      copied.textContent = 'コピーしました';
+    } catch {
+      copied.textContent = 'コピーできませんでした。金額を選んでコピーしてください';
+    }
+  });
+});
+</script>
+</body>
+</html>
